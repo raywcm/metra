@@ -35,8 +35,8 @@ func newAscendNPU() NPUBackend {
 	return &ascendNPU{path: path, libraryDirs: []string{"/usr/local/Ascend/driver/lib64/common", "/usr/local/Ascend/driver/lib64/driver", "/usr/local/Ascend/driver/lib64"}}
 }
 
-func (a *ascendNPU) command(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+func (a *ascendNPU) command(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, a.path, args...)
 	cmd.WaitDelay = 100 * time.Millisecond
@@ -81,7 +81,7 @@ func ascendEnvironment(env, dirs []string) []string {
 }
 
 func (a *ascendNPU) Sample(ctx context.Context) ([]NPU, error) {
-	b, err := a.command(ctx, "info")
+	b, err := a.command(ctx, 2500*time.Millisecond, "info")
 	if err != nil {
 		return nil, err
 	}
@@ -93,13 +93,13 @@ func (a *ascendNPU) Sample(ctx context.Context) ([]NPU, error) {
 	jobs := make(chan int)
 	queryErrors := make([]error, len(devices))
 	var workers sync.WaitGroup
-	for worker := 0; worker < min(4, len(devices)); worker++ {
+	for worker := 0; worker < min(8, len(devices)); worker++ {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			for i := range jobs {
 				ids := strings.Split(strings.TrimPrefix(devices[i].ID, "ascend:"), ":")
-				data, e := a.command(ctx, "info", "-t", "usages", "-i", ids[0], "-c", ids[1])
+				data, e := a.command(ctx, 1500*time.Millisecond, "info", "-t", "usages", "-i", ids[0], "-c", ids[1])
 				if e == nil {
 					applyAscendUsages(&devices[i], string(data))
 				} else {

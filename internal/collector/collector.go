@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/raywcm/metra/internal/platform"
@@ -43,8 +44,12 @@ type Collector struct {
 	metadata          Snapshot
 	initialized       bool
 	volumes           volumeCache
-	volumeCtx         context.Context
-	stopVolumes       context.CancelFunc
+	bgCtx             context.Context
+	stopBG            context.CancelFunc
+	bgWG              sync.WaitGroup
+	asyncAccelerators bool
+	gpuCache          accelCache[platform.GPU]
+	npuCache          accelCache[platform.NPU]
 	processes         []Process
 	processesAt       time.Time
 	processListTotal  int
@@ -56,11 +61,18 @@ func New() *Collector {
 
 func newCollector(gpu platform.GPUBackend, npu platform.NPUBackend) *Collector {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Collector{gpu: gpu, npu: npu, volumeCtx: ctx, stopVolumes: cancel}
+	return &Collector{gpu: gpu, npu: npu, bgCtx: ctx, stopBG: cancel}
+}
+
+// SetAsyncAccelerators enables non-blocking background GPU/NPU refreshes so
+// slow vendor tools cannot stall core telemetry or exceed 1 Hz chart gaps.
+func (c *Collector) SetAsyncAccelerators(enabled bool) {
+	c.asyncAccelerators = enabled
 }
 
 func (c *Collector) Close() {
-	c.stopVolumes()
+	c.stopBG()
+	c.bgWG.Wait()
 	if closer, ok := c.gpu.(interface{ Close() }); ok {
 		closer.Close()
 	}
@@ -68,6 +80,17 @@ func (c *Collector) Close() {
 func missing() float64 { return math.NaN() }
 func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 	now := time.Now()
+	var gpuDone, npuDone chan struct{}
+	var accelDeadline time.Time
+	if c.asyncAccelerators {
+		accelDeadline = now.Add(accelWaitBudget)
+		if c.gpu != nil {
+			gpuDone = c.gpuCache.trigger(c.bgCtx, &c.bgWG, c.gpu.Sample, cloneGPUs)
+		}
+		if c.npu != nil {
+			npuDone = c.npuCache.trigger(c.bgCtx, &c.bgWG, c.npu.Sample, cloneNPUs)
+		}
+	}
 	s := c.metadata
 	s.At = now
 	s.Warnings = nil
@@ -180,7 +203,7 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 	for _, d := range s.Disks {
 		diskIDs[d.Name] = d.ID
 	}
-	mounts, mountErr := c.volumes.sample(c.volumeCtx, diskIDs, readMounts, mountUsage)
+	mounts, mountErr := c.volumes.sample(c.bgCtx, diskIDs, readMounts, mountUsage)
 	warn("mounts", mountErr)
 	for i, d := range s.Disks {
 		s.Disks[i].Mounts = mounts[d.Name]
@@ -198,7 +221,11 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 	s.NetworkInventoryUnavailable = interfaceErr != nil && networkErr != nil
 	// Backends bound external commands themselves. Native reads across many
 	// devices share the overall sampling deadline, rather than losing tail GPUs.
-	s.GPUs, err = c.gpu.Sample(ctx)
+	if c.asyncAccelerators {
+		s.GPUs, err = c.gpuCache.read(ctx, gpuDone, accelDeadline, cloneGPUs)
+	} else {
+		s.GPUs, err = c.gpu.Sample(ctx)
+	}
 	warn("GPU", err)
 	for i := range s.GPUs {
 		for _, old := range c.lastGPUs {
@@ -221,7 +248,11 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 		}
 	}
 	c.lastGPUs = append([]platform.GPU(nil), s.GPUs...)
-	s.NPUs, err = c.npu.Sample(ctx)
+	if c.asyncAccelerators {
+		s.NPUs, err = c.npuCache.read(ctx, npuDone, accelDeadline, cloneNPUs)
+	} else {
+		s.NPUs, err = c.npu.Sample(ctx)
+	}
 	warn("NPU", err)
 	for i := range s.NPUs {
 		for _, old := range c.lastNPUs {
@@ -254,8 +285,9 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 	s.ProcessCount = len(pids)
 	if !withProcesses {
 		c.sweep = nil
-	} else if err == nil && (c.processesAt.IsZero() || now.Sub(c.processesAt) >= time.Second) {
-		ps, err := c.readProcesses(ctx, pids, readProcess)
+	} else if err == nil && (c.processesAt.IsZero() || c.sweep != nil || now.Sub(c.processesAt) >= 400*time.Millisecond) {
+		workers := min(8, max(2, runtime.GOMAXPROCS(0)))
+		ps, err := c.readProcessesWithWorkers(ctx, pids, readProcess, workers)
 		warn("process metrics", err)
 		if err == nil {
 			c.processes = ps

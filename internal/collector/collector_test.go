@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -216,5 +217,71 @@ func TestRepeatedlyInterruptedPIDDoesNotBlockOtherProcesses(t *testing.T) {
 	})
 	if err != nil || len(rows) != 2 || rows[0].PID != 10 || rows[0].Created != 0 || !math.IsNaN(rows[0].CPU) || rows[1].PID != 20 {
 		t.Fatal("an interrupted PID disappeared, exposed stale data, or blocked the sweep", rows, err)
+	}
+}
+
+type slowGPUBackend struct {
+	delay  time.Duration
+	closed atomic.Bool
+}
+
+func (s *slowGPUBackend) Sample(ctx context.Context) ([]platform.GPU, error) {
+	timer := time.NewTimer(s.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	g := platform.EmptyGPU("slow-0", "Slow GPU", "test")
+	g.Utilization = 55
+	return []platform.GPU{g}, nil
+}
+
+func (s *slowGPUBackend) Close() {
+	s.closed.Store(true)
+}
+
+func TestAsyncAcceleratorsDoNotStallFastSampling(t *testing.T) {
+	backend := &slowGPUBackend{delay: 450 * time.Millisecond}
+	c := newCollector(backend, nil)
+	c.SetAsyncAccelerators(true)
+	defer c.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	first := c.Sample(ctx, false)
+	elapsed := time.Since(start)
+	if elapsed >= 400*time.Millisecond {
+		t.Fatalf("async sample blocked on slow GPU backend: %v", elapsed)
+	}
+	if len(first.GPUs) != 0 || len(first.Warnings) != 0 {
+		t.Fatalf("unexpected initial GPUs or warnings while still discovering: %+v %v", first.GPUs, first.Warnings)
+	}
+
+	time.Sleep(550 * time.Millisecond)
+	second := c.Sample(ctx, false)
+	if len(second.GPUs) != 1 || second.GPUs[0].ID != "slow-0" || second.GPUs[0].Utilization != 55 {
+		t.Fatalf("background GPU result missing on subsequent sample: %+v %v", second.GPUs, second.Warnings)
+	}
+	c.Close()
+	if !backend.closed.Load() {
+		t.Fatal("collector Close did not close GPU backend")
+	}
+}
+
+func TestParallelProcessSweepWithManyPIDs(t *testing.T) {
+	c := &Collector{}
+	pids := make([]int32, 300)
+	for i := range pids {
+		pids[i] = int32(i + 1)
+	}
+	rows, err := c.readProcessesWithWorkers(context.Background(), pids, func(_ context.Context, pid int32) (Process, processCounter, bool) {
+		return Process{PID: pid, Created: 100}, processCounter{total: 1, created: 100, at: time.Now()}, true
+	}, 4)
+	if err != nil || len(rows) != 300 || rows[0].PID != 1 || rows[299].PID != 300 {
+		t.Fatalf("parallel process sweep lost or misordered PIDs: len=%d err=%v", len(rows), err)
 	}
 }

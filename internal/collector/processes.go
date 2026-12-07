@@ -2,11 +2,10 @@ package collector
 
 import (
 	"context"
-	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 type processCounter struct {
@@ -24,7 +23,18 @@ type processSweep struct {
 	counters map[int32]processCounter
 }
 
+type procReadResult struct {
+	attempted bool
+	ok        bool
+	row       Process
+	counter   processCounter
+}
+
 func (c *Collector) readProcesses(ctx context.Context, pids []int32, read processReader) ([]Process, error) {
+	return c.readProcessesWithWorkers(ctx, pids, read, 1)
+}
+
+func (c *Collector) readProcessesWithWorkers(ctx context.Context, pids []int32, read processReader, workers int) ([]Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -33,17 +43,12 @@ func (c *Collector) readProcesses(ctx context.Context, pids []int32, read proces
 		c.sweep = &processSweep{pending: pids, rows: make([]Process, 0, len(pids)), counters: make(map[int32]processCounter, len(pids))}
 	}
 	scan := c.sweep
-	for len(scan.pending) > 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		pid := scan.pending[0]
-		row, current, ok := read(ctx, pid)
+	record := func(pid int32, row Process, current processCounter, ok bool) error {
 		// Retry an interrupted read with the next budget. A consistently
 		// unreadable PID must not hold the entire list indefinitely.
 		if !ok && ctx.Err() != nil && !scan.retrying {
 			scan.retrying = true
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 		scan.retrying = false
 		scan.pending = scan.pending[1:]
@@ -52,7 +57,7 @@ func (c *Collector) readProcesses(ctx context.Context, pids []int32, read proces
 				// The completed sweep checks this PID against the live inventory.
 				scan.rows = append(scan.rows, Process{PID: pid, Name: "N/A", CPU: missing()})
 			}
-			continue
+			return nil
 		}
 		prev, hadCounter := c.proc[pid]
 		if !current.at.IsZero() {
@@ -64,6 +69,63 @@ func (c *Collector) readProcesses(ctx context.Context, pids []int32, read proces
 			scan.counters[pid] = prev
 		}
 		scan.rows = append(scan.rows, row)
+		return nil
+	}
+	if workers > 1 && len(scan.pending) >= 128 {
+		for len(scan.pending) > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			batch := scan.pending
+			if len(batch) > 512 {
+				batch = batch[:512]
+			}
+			results := make([]procReadResult, len(batch))
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			n := min(workers, len(batch))
+			for w := 0; w < n; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for {
+						if ctx.Err() != nil {
+							return
+						}
+						idx := int(next.Add(1) - 1)
+						if idx >= len(batch) {
+							return
+						}
+						row, current, ok := read(ctx, batch[idx])
+						results[idx] = procReadResult{attempted: true, ok: ok, row: row, counter: current}
+					}
+				}()
+			}
+			wg.Wait()
+			for i, pid := range batch {
+				res := results[i]
+				if !res.attempted {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					res.row, res.counter, res.ok = read(ctx, pid)
+				}
+				if err := record(pid, res.row, res.counter, res.ok); err != nil {
+					return nil, err
+				}
+			}
+		}
+	} else {
+		for len(scan.pending) > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			pid := scan.pending[0]
+			row, current, ok := read(ctx, pid)
+			if err := record(pid, row, current, ok); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if resuming {
 		// The PID inventory may change between chunks. New arrivals are
@@ -83,34 +145,4 @@ func (c *Collector) readProcesses(ctx context.Context, pids []int32, read proces
 	c.sweep = nil
 	c.proc = scan.counters
 	return scan.rows, nil
-}
-
-func readProcess(ctx context.Context, pid int32) (Process, processCounter, bool) {
-	p, err := process.NewProcessWithContext(ctx, pid)
-	if err != nil {
-		return Process{}, processCounter{}, false
-	}
-	name, err := p.NameWithContext(ctx)
-	if err != nil {
-		name = "N/A"
-	}
-	created, _ := p.CreateTimeWithContext(ctx)
-	ppid, _ := p.PpidWithContext(ctx)
-	mi, memErr := p.MemoryInfoWithContext(ctx)
-	threads, threadsErr := p.NumThreadsWithContext(ctx)
-	row := Process{PID: pid, PPID: ppid, Name: name, Created: created, CPU: missing(), Threads: threads, ThreadsKnown: threadsErr == nil && threads > 0}
-	if mi != nil && memErr == nil && (runtime.GOOS != "darwin" || row.ThreadsKnown) {
-		row.MemoryKnown = true
-		row.RSS = mi.RSS
-		row.VMS = mi.VMS
-	}
-	var counter processCounter
-	times, err := p.TimesWithContext(ctx)
-	if ctx.Err() != nil {
-		return Process{}, processCounter{}, false
-	}
-	if err == nil && (runtime.GOOS != "darwin" || row.ThreadsKnown) {
-		counter = processCounter{total: times.User + times.System, created: created, at: time.Now()}
-	}
-	return row, counter, true
 }

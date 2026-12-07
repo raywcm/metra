@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/raywcm/metra/internal/collector"
+	"github.com/raywcm/metra/internal/platform"
 )
 
 func TestCompactFooterAndProcessSummary(t *testing.T) {
@@ -164,5 +165,39 @@ func TestUnavailableDiskCountersAndMountCapacity(t *testing.T) {
 	text := ansi.Strip(m.diskView(0, 110, 28))
 	if !strings.Contains(text, "Total read — · Total written —") || !strings.Contains(text, "/data (ext4) · — / —") {
 		t.Fatal("missing disk data printed as a measured zero", text)
+	}
+}
+
+func TestOverviewShowsCPUModelOnCPUCardAndAcceleratorTempPower(t *testing.T) {
+	m, _ := model(t)
+	m.settings.Language = "en"
+	s := m.snapshot
+	s.CPU.Name = "AMD EPYC 9654 96-Core Processor"
+	s.GPUs[0].Utilization = 42
+	s.GPUs[0].MemoryUsed = 12 << 30
+	s.GPUs[0].MemoryTotal = 80 << 30
+	s.GPUs[0].Temperature = 54
+	s.GPUs[0].Power = 215.5
+	npu := platform.EmptyNPU("ascend:0:0", "Ascend910 · 0:0", "npu-smi")
+	npu.Utilization = 10
+	npu.MemoryUsed = 3 << 30
+	npu.MemoryTotal = 64 << 30
+	npu.Temperature = 43
+	s.NPUs = []platform.NPU{npu}
+	m.Update(sampleMsg{snapshot: s})
+
+	out := ansi.Strip(m.overview(150, 36))
+	lines := strings.Split(out, "\n")
+	if strings.Contains(lines[0], "AMD EPYC 9654") {
+		t.Fatalf("CPU model should not be in Performance title: %q", lines[0])
+	}
+	if !strings.Contains(out, "CPU · AMD EPYC 9654 96-Core Processor") {
+		t.Fatalf("CPU model missing from CPU card: %s", out)
+	}
+	if !strings.Contains(out, "54.0 °C") || !strings.Contains(out, "215.5 W") {
+		t.Fatalf("GPU temperature or power missing from overview: %s", out)
+	}
+	if !strings.Contains(out, "43.0 °C") || strings.Contains(out, "NaN W") {
+		t.Fatalf("NPU temperature missing or unknown power leaked in overview: %s", out)
 	}
 }

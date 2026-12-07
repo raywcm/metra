@@ -102,7 +102,7 @@ func run(args []string) error {
 	source := collector.New()
 	defer source.Close()
 	if *snapshot {
-		first, c := context.WithTimeout(ctx, 5*time.Second)
+		first, c := context.WithTimeout(ctx, 10*time.Second)
 		source.Sample(first, false)
 		c()
 		timer := time.NewTimer(settings.Interval())
@@ -112,7 +112,7 @@ func run(args []string) error {
 			return nil
 		case <-timer.C:
 		}
-		second, c := context.WithTimeout(ctx, 5*time.Second)
+		second, c := context.WithTimeout(ctx, 10*time.Second)
 		defer c()
 		s := source.Sample(second, false)
 		writeSnapshot(os.Stdout, s, settings.Language, version)
@@ -121,6 +121,7 @@ func run(args []string) error {
 		}
 		return nil
 	}
+	source.SetAsyncAccelerators(true)
 	_, err = tea.NewProgram(tui.New(ctx, source, settings, path, version), tea.WithContext(ctx), tea.WithFPS(30)).Run()
 	if ctx.Err() != nil {
 		return nil

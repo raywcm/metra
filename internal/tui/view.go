@@ -286,11 +286,31 @@ func (m *Model) overview(w, h int) string {
 		limit        float64
 		usage        float64
 	}
+	cpuHeading := "CPU"
+	if name := clean(s.CPU.Name); name != "" {
+		cpuHeading += " · " + name
+	}
 	cpuValue := percent(s.CPU.Percent)
 	if s.CPU.TemperatureKnown {
 		cpuValue += " · " + number(s.CPU.Temperature) + " °C"
 	}
-	cards := []card{{"CPU", cpuValue, []string{"cpu"}, p.cpu, 100, s.CPU.Percent}, {m.tr("Memory"), percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), []string{"memory"}, p.memory, 100, s.Memory.Percent}}
+	accelValue := func(util, memUsed, memTotal, temp, power float64, requireMemTotal bool) string {
+		value := m.liveValue(util)
+		if finite(memUsed) && (!requireMemTotal || (finite(memTotal) && memTotal > 0)) {
+			value += " · " + bytes(memUsed)
+			if finite(memTotal) && memTotal > 0 {
+				value += " / " + bytes(memTotal)
+			}
+		}
+		if finite(temp) {
+			value += " · " + number(temp) + " °C"
+		}
+		if finite(power) {
+			value += " · " + number(power) + " W"
+		}
+		return value
+	}
+	cards := []card{{cpuHeading, cpuValue, []string{"cpu"}, p.cpu, 100, s.CPU.Percent}, {m.tr("Memory"), percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), []string{"memory"}, p.memory, 100, s.Memory.Percent}}
 	for i, d := range s.Disks {
 		cards = append(cards, card{m.tr("Disk%d", i) + " · " + d.Name, percent(d.CombinedBusy) + " · R " + speed(d.ReadRate) + " W " + speed(d.WriteRate), []string{"disk:" + d.ID + ":combined"}, p.disk, 100, d.CombinedBusy})
 	}
@@ -304,13 +324,7 @@ func (m *Model) overview(w, h int) string {
 	}
 	cards = append(cards, card{networkLabel, "↓ " + speed(networkRate(s, true)) + "  ↑ " + speed(networkRate(s, false)), networkKeys, p.network, 0, math.NaN()})
 	for i, g := range s.GPUs {
-		value := m.liveValue(g.Utilization)
-		if finite(g.MemoryUsed) {
-			value += " · " + bytes(g.MemoryUsed)
-			if finite(g.MemoryTotal) && g.MemoryTotal > 0 {
-				value += " / " + bytes(g.MemoryTotal)
-			}
-		}
+		value := accelValue(g.Utilization, g.MemoryUsed, g.MemoryTotal, g.Temperature, g.Power, false)
 		keys := []string{"gpu:" + g.ID}
 		if !finite(g.Utilization) && len(g.Engines) == 0 {
 			keys = nil
@@ -318,10 +332,7 @@ func (m *Model) overview(w, h int) string {
 		cards = append(cards, card{fmt.Sprintf("GPU%d · %s", i, g.Name), value, keys, p.gpu, 100, g.Utilization})
 	}
 	for i, n := range s.NPUs {
-		value := m.liveValue(n.Utilization)
-		if finite(n.MemoryUsed) && finite(n.MemoryTotal) && n.MemoryTotal > 0 {
-			value += " · " + bytes(n.MemoryUsed) + " / " + bytes(n.MemoryTotal)
-		}
+		value := accelValue(n.Utilization, n.MemoryUsed, n.MemoryTotal, n.Temperature, n.Power, true)
 		keys := []string{"npu:" + n.ID}
 		if !finite(n.Utilization) && len(n.Engines) == 0 {
 			keys = nil
@@ -349,7 +360,7 @@ func (m *Model) overview(w, h int) string {
 		}
 		panels = append(panels, metricPanel{heading: c.color.Bold(true).Render(clean(c.label)), labels: []string{p.text.Render(c.value)}, numericLabels: []string{numericValue}, keys: c.keys, style: c.color, limit: c.limit, priority: priority})
 	}
-	return m.title(m.tr("Performance"), s.CPU.Name) + "\n" + m.panelLayout(panels, w, h-1, 3)
+	return m.title(m.tr("Performance"), "") + "\n" + m.panelLayout(panels, w, h-1, 3)
 }
 
 func (m *Model) cpuView(w, h int) string {

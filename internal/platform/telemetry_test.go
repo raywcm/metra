@@ -115,6 +115,21 @@ func TestSlowAscendSummaryLeavesTimeForOtherMetrics(t *testing.T) {
 	}
 }
 
+func TestAscendSummaryAllowsLargeMultiChipTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "npu-smi")
+	script := "#!/bin/sh\nif [ \"$3\" = usages ]; then\ncat <<'USAGES'\n" + ascendUsages + "USAGES\nelse\nsleep 1.4\ncat <<'TABLE'\n" + ascendTable + "TABLE\nfi\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	b := ascendNPU{path: path}
+	devices, err := b.Sample(ctx)
+	if err != nil || len(devices) != 1 || len(devices[0].Engines) != 5 {
+		t.Fatalf("multi-chip npu-smi summary failed at 1.4s: devices=%+v err=%v", devices, err)
+	}
+}
+
 func TestNVIDIAExtendedEnginesAndClocks(t *testing.T) {
 	query := append(append([]string(nil), nvidiaBaseQuery...), nvidiaOptionalQuery...)
 	devices, err := parseNVIDIAFields("GPU-1, NVIDIA RTX, 25, 1024, 8192, 60, 150, 50, 7, 8, 9, 10, 1440, 1410, 9000, 1000\n", query)
