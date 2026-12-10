@@ -87,6 +87,9 @@ func metricWidth(item string) int {
 		switch {
 		case strings.HasSuffix(value, "%"), value == "—":
 			width = 6
+			if dot := strings.IndexByte(value, '.'); dot >= 0 && len(value)-dot > 3 {
+				width = 7
+			}
 		case strings.HasSuffix(value, "B/s"):
 			width = 12
 		case strings.HasSuffix(value, "B"):
@@ -239,7 +242,11 @@ func (m *Model) compactValue() string {
 	case "overview", "cpu":
 		return "CPU " + m.heatPercent(s.CPU.Percent, p.cpu) + " · " + m.tr("Memory") + " " + m.heatPercent(s.Memory.Percent, p.memory)
 	case "memory":
-		return m.tr("Memory") + " " + m.heatPercent(s.Memory.Percent, p.memory) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown)
+		text := m.tr("Memory") + " " + m.heatPercent(s.Memory.Percent, p.memory) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown)
+		if value := m.memoryPressureValue(); value != "" {
+			text += " · " + m.tr("Pressure %s", value)
+		}
+		return text
 	case "gpu":
 		if t.Index < len(s.GPUs) {
 			return m.tabLabel(t) + " " + m.heatPercent(s.GPUs[t.Index].Utilization, p.gpu)

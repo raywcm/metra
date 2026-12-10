@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"charm.land/lipgloss/v2"
+	"github.com/raywcm/metra/internal/platform"
 )
 
 func luminance(r, g, b float64) float64 {
@@ -65,4 +66,18 @@ func (m *Model) usageTextStyle(value float64) lipgloss.Style {
 		return int(math.Round(float64(a>>8)*(1-fraction) + float64(b>>8)*fraction))
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", mix(r0, r1), mix(g0, g1), mix(b0, b1))))
+}
+
+func (m *Model) pressureTextStyle(pressure platform.MemoryPressure) lipgloss.Style {
+	p := m.palette()
+	switch pressure.Level {
+	case platform.PressureNormal:
+		return p.network
+	case platform.PressureWarning:
+		return p.disk
+	case platform.PressureCritical:
+		return p.danger
+	default:
+		return m.usageTextStyle(pressure.Percent)
+	}
 }

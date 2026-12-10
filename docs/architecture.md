@@ -58,7 +58,7 @@ Linux 以 sysfs 的整盘设备目录确定磁盘列表，批量读取计数，�
 
 设置使用草稿编辑：普通态左右切页、Enter / 上下键进入编辑；编辑态上下选项、左右 / 空格修改草稿、Enter 原子保存、Esc / q 取消，Tab 切页丢弃草稿。草稿可预览语言、主题和采样参数。预览或撤销采样间隔会重新安排下一次刷新，保存失败时保持草稿。顶部一行显示对应操作提示，字段逐行紧凑排列，构建版本号作为只读项，不写入用户配置以免升级后过期。
 
-内存已用定义为 Total - Available，组成横条展示使用中、已修改、可回收和空闲，总宽度代表当前可见的内存总量。可回收为 Available - min(Free, Available)，已修改取 Linux Dirty 并从使用中分出；macOS 未提供的已修改指标省略。横条统一使用强调色占用块与浅色空余块。
+内存已用定义为 Total - Available，组成横条展示使用中、已修改、可回收和空闲，总宽度代表当前可见的内存总量。可回收为 Available - min(Free, Available)，已修改取 Linux Dirty 并从使用中分出；macOS 未提供的已修改指标省略。横条统一使用强调色占用块与浅色空余块。内存压力以文字形式展示，统一换算为 0–100%（100% 表示最大压力）：macOS 读取 `kern.memorystatus_vm_pressure_level`（正常 / 警告 / 严重）与 `100 - kern.memorystatus_level`；Linux 读取 `/proc/pressure/memory`（受限 cgroup v2 下读取对应组的 `memory.pressure`）的 PSI `some avg10` 及 `60s / 300s / full` 停滞占比，未开启 PSI 时省略，不用内存占用率冒充压力。
 
 ## 有效资源与服务器界面
 

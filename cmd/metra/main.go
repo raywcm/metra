@@ -159,6 +159,11 @@ func writeSnapshot(w io.Writer, s collector.Snapshot, language, version string) 
 	if s.Memory.AvailableKnown {
 		usage += " · " + tr("available %s", memory(float64(s.Memory.Available)))
 	}
+	if s.Memory.Pressure.Known {
+		if value := snapshotPressure(tr, s.Memory.Pressure); value != "" {
+			usage += " · " + tr("pressure %s", value)
+		}
+	}
 	fmt.Fprintln(w, usage)
 	disks := i18n.Count(len(s.Disks), !s.DiskInventoryUnavailable)
 	interfaces := i18n.Count(len(s.Networks), !s.NetworkInventoryUnavailable)
@@ -216,4 +221,32 @@ func memory(v float64) string {
 		return "—"
 	}
 	return fmt.Sprintf("%.1f MiB", v/(1024*1024))
+}
+
+func snapshotPressure(tr func(string, ...any) string, p platform.MemoryPressure) string {
+	level := ""
+	switch p.Level {
+	case platform.PressureNormal:
+		level = tr("Normal")
+	case platform.PressureWarning:
+		level = tr("Warning")
+	case platform.PressureCritical:
+		level = tr("Critical")
+	}
+	pct := ""
+	if !math.IsNaN(p.Percent) && !math.IsInf(p.Percent, 0) {
+		if p.Kind == platform.MemoryPressurePSI {
+			pct = fmt.Sprintf("%.2f%%", p.Percent)
+		} else {
+			pct = fmt.Sprintf("%.0f%%", p.Percent)
+		}
+	}
+	switch {
+	case level != "" && pct != "":
+		return level + " " + pct
+	case level != "":
+		return level
+	default:
+		return pct
+	}
 }

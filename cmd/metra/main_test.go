@@ -67,3 +67,44 @@ func TestInvalidExplicitInterval(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotMemoryPressure(t *testing.T) {
+	base := collector.Snapshot{
+		Memory: collector.Memory{Total: 8 << 20, Used: 2 << 20, Available: 6 << 20, Percent: 25, UsageKnown: true, AvailableKnown: true},
+	}
+	cases := []struct {
+		name     string
+		pressure platform.MemoryPressure
+		want     map[string]string
+	}{
+		{
+			name:     "darwin vm",
+			pressure: platform.MemoryPressure{Known: true, Kind: platform.MemoryPressureVM, Level: platform.PressureNormal, Percent: 23},
+			want: map[string]string{
+				"en":    "Memory: 8.0 MiB · used 2.0 MiB (25.0%) · available 6.0 MiB · pressure Normal 23%",
+				"zh-CN": "内存：8.0 MiB · 已用 2.0 MiB（25.0%） · 可用 6.0 MiB · 压力 正常 23%",
+			},
+		},
+		{
+			name:     "linux psi",
+			pressure: platform.MemoryPressure{Known: true, Kind: platform.MemoryPressurePSI, Level: platform.PressureWarning, Percent: 12.5, SomeAvg10: 12.5},
+			want: map[string]string{
+				"en":    "Memory: 8.0 MiB · used 2.0 MiB (25.0%) · available 6.0 MiB · pressure Warning 12.50%",
+				"zh-CN": "内存：8.0 MiB · 已用 2.0 MiB（25.0%） · 可用 6.0 MiB · 压力 警告 12.50%",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base
+			s.Memory.Pressure = tc.pressure
+			for lang, want := range tc.want {
+				var out bytes.Buffer
+				writeSnapshot(&out, s, lang, "test")
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("%s snapshot missing %q in:\n%s", lang, want, &out)
+				}
+			}
+		})
+	}
+}

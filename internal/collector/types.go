@@ -36,6 +36,7 @@ type Memory struct {
 	SwapKnown, CachedKnown                              bool
 	Total, Used, Available, Cached, SwapTotal, SwapUsed uint64
 	Percent                                             float64
+	Pressure                                            platform.MemoryPressure
 }
 type Mount struct {
 	CapacityUnavailable bool

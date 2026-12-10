@@ -185,5 +185,13 @@
   "  Temperature: %.1f C": "  温度：%.1f °C",
   "  Power: %.1f W": "  功耗：%.1f W",
   "metra: settings warning: %s (using defaults)": "metra：读取设置出错，已使用默认设置（%s）",
-  "warning: %s": "警告：%s"
+  "warning: %s": "警告：%s",
+  "Normal": "正常",
+  "Warning": "警告",
+  "Critical": "严重",
+  "Memory pressure %s": "内存压力 %s",
+  "Pressure %s": "压力 %s",
+  "pressure %s": "压力 %s",
+  "PSI 60s %s · 300s %s": "PSI 60s %s · 300s %s",
+  "PSI full %s": "PSI full %s"
 }

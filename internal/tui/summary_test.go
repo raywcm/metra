@@ -201,3 +201,85 @@ func TestOverviewShowsCPUModelOnCPUCardAndAcceleratorTempPower(t *testing.T) {
 		t.Fatalf("NPU temperature missing or unknown power leaked in overview: %s", out)
 	}
 }
+
+func TestMemoryPressureDisplayAndColoring(t *testing.T) {
+	background := regexp.MustCompile(`\x1b\[[0-9;]*48;(2|5);[0-9;]*m`)
+	foreground := regexp.MustCompile(`\x1b\[[0-9;]*38;(2|5);[0-9;]*m`)
+	for _, language := range []string{"en", "zh-CN"} {
+		m, _ := model(t)
+		m.settings.Language = language
+
+		// Unknown pressure is omitted everywhere.
+		m.snapshot.Memory.Pressure = platform.EmptyMemoryPressure()
+		if strings.Contains(ansi.Strip(m.memoryView(118, 31)), m.tr("Memory pressure %s", "")) {
+			t.Fatal("unknown pressure should be omitted in memoryView", language)
+		}
+		if strings.Contains(ansi.Strip(m.overview(150, 36)), m.tr("Pressure %s", "")) {
+			t.Fatal("unknown pressure should be omitted in overview", language)
+		}
+
+		// macOS VM pressure (100% = max pressure) changes color across levels with no background.
+		seenColors := map[string]bool{}
+		for _, tc := range []struct {
+			level platform.MemoryPressureLevel
+			pct   float64
+			label string
+		}{
+			{platform.PressureNormal, 23, m.tr("Normal") + " 23%"},
+			{platform.PressureWarning, 70, m.tr("Warning") + " 70%"},
+			{platform.PressureCritical, 95, m.tr("Critical") + " 95%"},
+		} {
+			m.snapshot.Memory.Pressure = platform.MemoryPressure{
+				Known: true, Kind: platform.MemoryPressureVM, Level: tc.level, Percent: tc.pct,
+			}
+			memOut := m.memoryView(118, 31)
+			wantMem := m.tr("Memory pressure %s", tc.label)
+			found := false
+			for _, line := range strings.Split(memOut, "\n") {
+				if !strings.Contains(ansi.Strip(line), wantMem) {
+					continue
+				}
+				if background.MatchString(line) {
+					t.Fatal("memory pressure must not have a background highlight", language, line)
+				}
+				color := foreground.FindString(line)
+				if color == "" {
+					t.Fatal("memory pressure missing foreground color", language, line)
+				}
+				seenColors[color] = true
+				found = true
+			}
+			if !found {
+				t.Fatalf("%s memoryView missing %q in:\n%s", language, wantMem, ansi.Strip(memOut))
+			}
+			overOut := ansi.Strip(m.overview(150, 36))
+			wantOver := m.tr("Pressure %s", tc.label)
+			if !strings.Contains(overOut, wantOver) {
+				t.Fatalf("%s overview missing %q in:\n%s", language, wantOver, overOut)
+			}
+		}
+		if len(seenColors) != 3 {
+			t.Fatalf("%s expected 3 distinct colors for normal/warning/critical, got %d", language, len(seenColors))
+		}
+
+		// Linux PSI renders stall percentage + 60s/300s + full detail in memoryView.
+		m.snapshot.Memory.Pressure = platform.MemoryPressure{
+			Known: true, Kind: platform.MemoryPressurePSI, Level: platform.PressureNormal,
+			Percent: 0.08, SomeAvg10: 0.08, SomeAvg60: 0.02, SomeAvg300: 0.00, FullAvg10: 0.08,
+		}
+		psiOut := ansi.Strip(m.memoryView(118, 31))
+		for _, want := range []string{
+			m.tr("Memory pressure %s", m.tr("Normal")+" 0.08%"),
+			"PSI 60s 0.02% · 300s 0.00%",
+			"PSI full 0.08%",
+		} {
+			if !strings.Contains(psiOut, want) {
+				t.Fatalf("%s PSI memoryView missing %q in:\n%s", language, want, psiOut)
+			}
+		}
+		overPSI := ansi.Strip(m.overview(150, 36))
+		if !strings.Contains(overPSI, m.tr("Pressure %s", m.tr("Normal")+" 0.08%")) {
+			t.Fatalf("%s PSI overview missing pressure: %s", language, overPSI)
+		}
+	}
+}

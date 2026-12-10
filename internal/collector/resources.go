@@ -106,6 +106,7 @@ func applyAllocation(s *Snapshot, limits platform.Limits) {
 		m.Modified = 0
 		m.Free = 0
 		m.SwapKnown = false
+		m.Pressure = limits.MemoryPressure
 		if limits.MemoryUsageKnown {
 			m.Charged = limits.MemoryCurrent
 			m.Used = limits.MemoryCurrent - min(limits.MemoryCurrent, limits.MemoryReclaimable)

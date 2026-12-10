@@ -185,5 +185,13 @@
   "  Temperature: %.1f C": "  Temperature: %.1f C",
   "  Power: %.1f W": "  Power: %.1f W",
   "metra: settings warning: %s (using defaults)": "metra: settings warning: %s (using defaults)",
-  "warning: %s": "warning: %s"
+  "warning: %s": "warning: %s",
+  "Normal": "Normal",
+  "Warning": "Warning",
+  "Critical": "Critical",
+  "Memory pressure %s": "Memory pressure %s",
+  "Pressure %s": "Pressure %s",
+  "pressure %s": "pressure %s",
+  "PSI 60s %s · 300s %s": "PSI 60s %s · 300s %s",
+  "PSI full %s": "PSI full %s"
 }

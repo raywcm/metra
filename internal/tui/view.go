@@ -281,6 +281,7 @@ func (m *Model) overview(w, h int) string {
 	s := &m.snapshot
 	type card struct {
 		label, value string
+		extra        []string
 		keys         []string
 		color        lipgloss.Style
 		limit        float64
@@ -310,9 +311,13 @@ func (m *Model) overview(w, h int) string {
 		}
 		return value
 	}
-	cards := []card{{cpuHeading, cpuValue, []string{"cpu"}, p.cpu, 100, s.CPU.Percent}, {m.tr("Memory"), percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), []string{"memory"}, p.memory, 100, s.Memory.Percent}}
+	var memoryExtra []string
+	if value := m.memoryPressureValue(); value != "" {
+		memoryExtra = []string{m.tr("Pressure %s", value)}
+	}
+	cards := []card{{label: cpuHeading, value: cpuValue, keys: []string{"cpu"}, color: p.cpu, limit: 100, usage: s.CPU.Percent}, {label: m.tr("Memory"), value: percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), extra: memoryExtra, keys: []string{"memory"}, color: p.memory, limit: 100, usage: s.Memory.Percent}}
 	for i, d := range s.Disks {
-		cards = append(cards, card{m.tr("Disk%d", i) + " · " + d.Name, percent(d.CombinedBusy) + " · R " + speed(d.ReadRate) + " W " + speed(d.WriteRate), []string{"disk:" + d.ID + ":combined"}, p.disk, 100, d.CombinedBusy})
+		cards = append(cards, card{label: m.tr("Disk%d", i) + " · " + d.Name, value: percent(d.CombinedBusy) + " · R " + speed(d.ReadRate) + " W " + speed(d.WriteRate), keys: []string{"disk:" + d.ID + ":combined"}, color: p.disk, limit: 100, usage: d.CombinedBusy})
 	}
 	networkKeys := []string{"net:rx", "net:tx"}
 	networkLabel := m.tr("Network · %d interfaces", len(s.Networks))
@@ -322,14 +327,14 @@ func (m *Model) overview(w, h int) string {
 	if len(s.Networks) == 0 {
 		networkKeys = nil
 	}
-	cards = append(cards, card{networkLabel, "↓ " + speed(networkRate(s, true)) + "  ↑ " + speed(networkRate(s, false)), networkKeys, p.network, 0, math.NaN()})
+	cards = append(cards, card{label: networkLabel, value: "↓ " + speed(networkRate(s, true)) + "  ↑ " + speed(networkRate(s, false)), keys: networkKeys, color: p.network, limit: 0, usage: math.NaN()})
 	for i, g := range s.GPUs {
 		value := accelValue(g.Utilization, g.MemoryUsed, g.MemoryTotal, g.Temperature, g.Power, false)
 		keys := []string{"gpu:" + g.ID}
 		if !finite(g.Utilization) && len(g.Engines) == 0 {
 			keys = nil
 		}
-		cards = append(cards, card{fmt.Sprintf("GPU%d · %s", i, g.Name), value, keys, p.gpu, 100, g.Utilization})
+		cards = append(cards, card{label: fmt.Sprintf("GPU%d · %s", i, g.Name), value: value, keys: keys, color: p.gpu, limit: 100, usage: g.Utilization})
 	}
 	for i, n := range s.NPUs {
 		value := accelValue(n.Utilization, n.MemoryUsed, n.MemoryTotal, n.Temperature, n.Power, true)
@@ -337,7 +342,7 @@ func (m *Model) overview(w, h int) string {
 		if !finite(n.Utilization) && len(n.Engines) == 0 {
 			keys = nil
 		}
-		cards = append(cards, card{fmt.Sprintf("NPU%d · %s", i, n.Name), value, keys, p.cpu, 100, n.Utilization})
+		cards = append(cards, card{label: fmt.Sprintf("NPU%d · %s", i, n.Name), value: value, keys: keys, color: p.cpu, limit: 100, usage: n.Utilization})
 	}
 	var panels []metricPanel
 	for _, c := range cards {
@@ -358,7 +363,9 @@ func (m *Model) overview(w, h int) string {
 		if finite(c.usage) && strings.HasPrefix(c.value, percent(c.usage)) {
 			numericValue = m.heatPercent(c.usage, c.color) + p.text.Render(strings.TrimPrefix(c.value, percent(c.usage)))
 		}
-		panels = append(panels, metricPanel{heading: c.color.Bold(true).Render(clean(c.label)), labels: []string{p.text.Render(c.value)}, numericLabels: []string{numericValue}, keys: c.keys, style: c.color, limit: c.limit, priority: priority})
+		labels := append([]string{p.text.Render(c.value)}, c.extra...)
+		numericLabels := append([]string{numericValue}, c.extra...)
+		panels = append(panels, metricPanel{heading: c.color.Bold(true).Render(clean(c.label)), labels: labels, numericLabels: numericLabels, keys: c.keys, style: c.color, limit: c.limit, priority: priority})
 	}
 	return m.title(m.tr("Performance"), "") + "\n" + m.panelLayout(panels, w, h-1, 3)
 }
@@ -443,7 +450,7 @@ func (m *Model) memoryView(w, h int) string {
 		return m.title(m.tr("Memory"), "") + "\n" + m.tr("No readable live counters")
 	}
 	known := s.UsageKnown
-	var values []string
+	values := m.memoryPressureDetails()
 	if s.SwapKnown {
 		usage := math.NaN()
 		if s.SwapTotal > 0 {
@@ -527,6 +534,69 @@ func (m *Model) memoryLegend() []string {
 	}
 	legend = append(legend, p.muted.Render(m.tr("Free %s", bytes(float64(s.Free)))))
 	return legend
+}
+
+func (m *Model) pressureLevelLabel(level platform.MemoryPressureLevel) string {
+	switch level {
+	case platform.PressureNormal:
+		return m.tr("Normal")
+	case platform.PressureWarning:
+		return m.tr("Warning")
+	case platform.PressureCritical:
+		return m.tr("Critical")
+	default:
+		return ""
+	}
+}
+
+func pressurePercentText(p platform.MemoryPressure) string {
+	if !finite(p.Percent) {
+		return ""
+	}
+	if p.Kind == platform.MemoryPressurePSI {
+		return fmt.Sprintf("%.2f%%", p.Percent)
+	}
+	return fmt.Sprintf("%.0f%%", p.Percent)
+}
+
+func (m *Model) memoryPressureValue() string {
+	pressure := m.snapshot.Memory.Pressure
+	if !pressure.Known {
+		return ""
+	}
+	level := m.pressureLevelLabel(pressure.Level)
+	pct := pressurePercentText(pressure)
+	var text string
+	switch {
+	case level != "" && pct != "":
+		text = level + " " + pct
+	case level != "":
+		text = level
+	default:
+		text = pct
+	}
+	if text == "" {
+		return ""
+	}
+	return m.pressureTextStyle(pressure).Render(text)
+}
+
+func (m *Model) memoryPressureDetails() []string {
+	value := m.memoryPressureValue()
+	if value == "" {
+		return nil
+	}
+	items := []string{m.tr("Memory pressure %s", value)}
+	pressure := m.snapshot.Memory.Pressure
+	if pressure.Kind == platform.MemoryPressurePSI {
+		if finite(pressure.SomeAvg60) && finite(pressure.SomeAvg300) {
+			items = append(items, m.tr("PSI 60s %s · 300s %s", fmt.Sprintf("%.2f%%", pressure.SomeAvg60), fmt.Sprintf("%.2f%%", pressure.SomeAvg300)))
+		}
+		if finite(pressure.FullAvg10) {
+			items = append(items, m.tr("PSI full %s", fmt.Sprintf("%.2f%%", pressure.FullAvg10)))
+		}
+	}
+	return items
 }
 
 func (m *Model) diskView(i, w, h int) string {

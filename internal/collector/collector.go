@@ -98,6 +98,7 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 	s.CPU.Cores = nil
 	s.CPU.Load = [3]float64{missing(), missing(), missing()}
 	s.Memory.Percent = missing()
+	s.Memory.Pressure = platform.EmptyMemoryPressure()
 	s.Disks = nil
 	s.Networks = nil
 	s.GPUs = nil
@@ -195,6 +196,7 @@ func (c *Collector) Sample(ctx context.Context, withProcesses bool) Snapshot {
 		s.Memory.SwapTotal = swap.Total
 		s.Memory.SwapUsed = swap.Used
 	}
+	s.Memory.Pressure = platform.ReadMemoryPressure(ctx)
 	inventory, diskErr := platform.ReadDisks(ctx, slices.Collect(maps.Keys(c.disks)))
 	warn("disk I/O", diskErr)
 	s.DiskInventoryUnavailable = inventory.Incomplete

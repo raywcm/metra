@@ -26,6 +26,7 @@ type Limits struct {
 	CPUUsageNS                                                         uint64
 	MemoryLimit, MemoryCurrent, MemoryRoom, MemoryCached, MemoryDirty  uint64
 	MemoryLimited, MemoryUsageKnown, MemoryRoomKnown, MemoryStatsKnown bool
+	MemoryPressure                                                     MemoryPressure
 	SchedulerCPU, SchedulerMemory                                      bool
 	AddressLimit, AddressRoom, DataLimit, DataRoom                     uint64
 	AddressKnown, DataKnown                                            bool
@@ -205,7 +206,7 @@ func cpuQuota(s string) float64 {
 func detectLimits(root string, affinity []int, env func(string) string, hostCPUs int, hostMemory uint64) Limits {
 	denied := false
 	f := resourceFS{root: root, denied: &denied}
-	r := Limits{CPUQuota: math.NaN(), Scope: "host", AllowedKnown: true, CPUGroupCPUs: hostCPUs}
+	r := Limits{CPUQuota: math.NaN(), Scope: "host", AllowedKnown: true, CPUGroupCPUs: hostCPUs, MemoryPressure: EmptyMemoryPressure()}
 	if len(affinity) == 0 {
 		for i := 0; i < hostCPUs; i++ {
 			affinity = append(affinity, i)
@@ -357,6 +358,7 @@ func detectLimits(root string, affinity []int, env func(string) string, hostCPUs
 			r.MemoryCached, r.MemoryStatsKnown = stat["file"]
 			r.MemoryReclaimable = stat["inactive_file"]
 			r.MemoryDirty, r.MemoryDirtyKnown = stat["file_dirty"]
+			r.MemoryPressure = readPSIMemoryFile(filepath.Join(root, strings.TrimPrefix(filepath.Clean(filepath.Join(memoryPath, "memory.pressure")), "/")))
 		} else {
 			hierarchical := f.read(filepath.Join(memoryPath, "memory.use_hierarchy")) != "0"
 			r.MemoryCached, r.MemoryStatsKnown = v1MemoryCounter(stat, "cache", hierarchical)

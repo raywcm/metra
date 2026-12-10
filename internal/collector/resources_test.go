@@ -132,3 +132,20 @@ func TestRestrictedCPUSetWithoutTimeQuota(t *testing.T) {
 		t.Fatal("a process-only affinity mask was mistaken for a group cpuset", s.CPU)
 	}
 }
+
+func TestScopedMemoryUsesCgroupPressureNotHostPressure(t *testing.T) {
+	hostPressure := platform.MemoryPressure{Known: true, Kind: platform.MemoryPressurePSI, Level: platform.PressureNormal, Percent: 0.5, SomeAvg10: 0.5}
+	cgroupPressure := platform.MemoryPressure{Known: true, Kind: platform.MemoryPressurePSI, Level: platform.PressureWarning, Percent: 18.25, SomeAvg10: 18.25}
+
+	s := Snapshot{Memory: Memory{Total: 16 << 30, HostTotal: 16 << 30, HostAvailable: 8 << 30, AvailableKnown: true, UsageKnown: true, Pressure: hostPressure}}
+	applyAllocation(&s, platform.Limits{CPUQuota: math.NaN(), MemoryLimited: true, MemoryLimit: 4 << 30, MemoryUsageKnown: true, MemoryCurrent: 2 << 30, MemoryPressure: cgroupPressure})
+	if !s.Memory.Pressure.Known || s.Memory.Pressure.Percent != 18.25 || s.Memory.Pressure.Level != platform.PressureWarning {
+		t.Fatalf("expected cgroup pressure, got %+v", s.Memory.Pressure)
+	}
+
+	s = Snapshot{Memory: Memory{Total: 16 << 30, HostTotal: 16 << 30, HostAvailable: 8 << 30, AvailableKnown: true, UsageKnown: true, Pressure: hostPressure}}
+	applyAllocation(&s, platform.Limits{CPUQuota: math.NaN(), MemoryLimited: true, MemoryLimit: 4 << 30, MemoryUsageKnown: true, MemoryCurrent: 2 << 30, MemoryPressure: platform.EmptyMemoryPressure()})
+	if s.Memory.Pressure.Known {
+		t.Fatalf("host pressure leaked into memory-limited cgroup without PSI: %+v", s.Memory.Pressure)
+	}
+}
