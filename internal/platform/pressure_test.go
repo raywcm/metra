@@ -17,17 +17,22 @@ func TestParsePSIMemory(t *testing.T) {
 		t.Fatalf("unexpected PSI values: %+v", p)
 	}
 
-	warn := parsePSIMemory("some avg10=12.50 avg60=3.00 avg300=1.00 total=10\nfull avg10=1.00 avg60=0.50 avg300=0.10 total=2\n")
-	if !warn.Known || warn.Level != PressureWarning || warn.Percent != 12.5 {
+	warn := parsePSIMemory("some avg10=28.50 avg60=3.00 avg300=1.00 total=10\nfull avg10=1.00 avg60=0.50 avg300=0.10 total=2\n")
+	if !warn.Known || warn.Level != PressureWarning || warn.Percent != 28.5 {
 		t.Fatalf("expected warning from some avg10: %+v", warn)
 	}
 
-	warnFull := parsePSIMemory("some avg10=6.00 avg60=1.00 avg300=0.00 total=10\nfull avg10=5.50 avg60=1.00 avg300=0.00 total=10\n")
+	warnFull := parsePSIMemory("some avg10=16.00 avg60=1.00 avg300=0.00 total=10\nfull avg10=15.50 avg60=1.00 avg300=0.00 total=10\n")
 	if !warnFull.Known || warnFull.Level != PressureWarning {
 		t.Fatalf("expected warning from full avg10: %+v", warnFull)
 	}
 
-	crit := parsePSIMemory("some avg10=60.00 avg60=30.00 avg300=10.00 total=99\nfull avg10=22.00 avg60=8.00 avg300=2.00 total=50\n")
+	normal := parsePSIMemory("some avg10=8.37 avg60=2.00 avg300=1.00 total=10\nfull avg10=8.37 avg60=2.00 avg300=1.00 total=10\n")
+	if !normal.Known || normal.Level != PressureNormal || normal.Percent != 8.37 {
+		t.Fatalf("expected normal PSI at 8.37%%: %+v", normal)
+	}
+
+	crit := parsePSIMemory("some avg10=60.00 avg60=30.00 avg300=10.00 total=99\nfull avg10=32.00 avg60=8.00 avg300=2.00 total=50\n")
 	if !crit.Known || crit.Level != PressureCritical || crit.Percent != 60 {
 		t.Fatalf("expected critical PSI: %+v", crit)
 	}
@@ -78,10 +83,10 @@ func TestCgroupV2MemoryPressure(t *testing.T) {
 	put(t, root, "proc/self/mountinfo", "1 0 0:1 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n")
 	put(t, root, "sys/fs/cgroup/jobs/child/memory.max", "1073741824")
 	put(t, root, "sys/fs/cgroup/jobs/child/memory.current", "536870912")
-	put(t, root, "sys/fs/cgroup/jobs/child/memory.pressure", "some avg10=14.20 avg60=4.50 avg300=1.25 total=900\nfull avg10=2.10 avg60=0.80 avg300=0.20 total=100\n")
+	put(t, root, "sys/fs/cgroup/jobs/child/memory.pressure", "some avg10=28.20 avg60=4.50 avg300=1.25 total=900\nfull avg10=2.10 avg60=0.80 avg300=0.20 total=100\n")
 
 	r := detectLimits(root, []int{0, 1}, noEnv, 8, 16*GiB)
-	if !r.MemoryPressure.Known || r.MemoryPressure.Kind != MemoryPressurePSI || r.MemoryPressure.Level != PressureWarning || r.MemoryPressure.Percent != 14.2 {
+	if !r.MemoryPressure.Known || r.MemoryPressure.Kind != MemoryPressurePSI || r.MemoryPressure.Level != PressureWarning || r.MemoryPressure.Percent != 28.2 {
 		t.Fatalf("unexpected cgroup v2 memory pressure: %+v", r.MemoryPressure)
 	}
 	if r.Partial {

@@ -120,10 +120,10 @@ func parsePSIMemory(text string) MemoryPressure {
 }
 
 func psiPressureLevel(some10, full10 float64) MemoryPressureLevel {
-	if (!math.IsNaN(full10) && full10 >= 20) || (!math.IsNaN(some10) && some10 >= 50) {
+	if (!math.IsNaN(full10) && full10 >= 30) || (!math.IsNaN(some10) && some10 >= 60) {
 		return PressureCritical
 	}
-	if (!math.IsNaN(full10) && full10 >= 5) || (!math.IsNaN(some10) && some10 >= 10) {
+	if (!math.IsNaN(full10) && full10 >= 15) || (!math.IsNaN(some10) && some10 >= 25) {
 		return PressureWarning
 	}
 	return PressureNormal

@@ -48,7 +48,7 @@ type Disk struct {
 	CountersUnavailable, ServiceTimeOnly     bool
 	CombinedBusy                             float64
 	ReadBusy, WriteBusy                      float64
-	ID, Name                                 string
+	ID, Name, Type                           string
 	ReadRate, WriteRate, Busy                float64
 	ReadBytes, WriteBytes, ReadOps, WriteOps uint64
 	Mounts                                   []Mount

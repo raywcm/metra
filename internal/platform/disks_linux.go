@@ -28,12 +28,14 @@ func ReadDisks(ctx context.Context, previous []string) (DiskInventory, error) {
 	inv := DiskInventory{Devices: make(map[string]DiskReading), Incomplete: listErr != nil}
 	if listErr != nil {
 		for _, name := range previous {
-			inv.Devices[name] = DiskReading{Sequence: diskSequence(filepath.Join(root, name))}
+			dir := filepath.Join(root, name)
+			inv.Devices[name] = DiskReading{Sequence: diskSequence(dir), Type: diskTypeAt(dir, name)}
 		}
 	}
 	for _, entry := range entries {
 		if physicalDiskAt(root, entry.Name()) {
-			inv.Devices[entry.Name()] = DiskReading{Sequence: diskSequence(filepath.Join(root, entry.Name()))}
+			dir := filepath.Join(root, entry.Name())
+			inv.Devices[entry.Name()] = DiskReading{Sequence: diskSequence(dir), Type: diskTypeAt(dir, entry.Name())}
 		}
 	}
 	// The bulk file avoids opening a stat file per disk on large systems.
@@ -52,7 +54,8 @@ func ReadDisks(ctx context.Context, previous []string) (DiskInventory, error) {
 			}
 			// Its identity was unavailable before the bulk read. Read stat
 			// after identifying the disk so the two refer to the same attachment.
-			inv.Devices[name] = DiskReading{Sequence: diskSequence(filepath.Join(root, name))}
+			dir := filepath.Join(root, name)
+			inv.Devices[name] = DiskReading{Sequence: diskSequence(dir), Type: diskTypeAt(dir, name)}
 			continue
 		}
 		bulk[name] = parseBlockStat(fields[3:])
@@ -94,6 +97,31 @@ func diskSequence(dir string) uint64 {
 	data, _ := os.ReadFile(filepath.Join(dir, "diskseq"))
 	seq, _ := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
 	return seq
+}
+
+func diskTypeAt(dir, name string) string {
+	read := func(parts ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{dir}, parts...)...))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	var paths []string
+	if resolved, err := filepath.EvalSymlinks(filepath.Join(dir, "device")); err == nil {
+		paths = append(paths, resolved)
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		paths = append(paths, resolved)
+	}
+	return classifyLinuxDisk(
+		name,
+		strings.Join(paths, " "),
+		read("device", "type"),
+		read("device", "model"),
+		read("queue", "rotational"),
+		read("removable") == "1",
+	)
 }
 
 func parseBlockStat(fields []string) *disk.IOCountersStat {

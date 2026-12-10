@@ -218,16 +218,16 @@ func TestMemoryPressureDisplayAndColoring(t *testing.T) {
 			t.Fatal("unknown pressure should be omitted in overview", language)
 		}
 
-		// macOS VM pressure (100% = max pressure) changes color across levels with no background.
+		// macOS VM pressure (100% = max pressure) shows percentage only and changes color across levels with no background.
 		seenColors := map[string]bool{}
 		for _, tc := range []struct {
 			level platform.MemoryPressureLevel
 			pct   float64
 			label string
 		}{
-			{platform.PressureNormal, 23, m.tr("Normal") + " 23%"},
-			{platform.PressureWarning, 70, m.tr("Warning") + " 70%"},
-			{platform.PressureCritical, 95, m.tr("Critical") + " 95%"},
+			{platform.PressureNormal, 23, "23%"},
+			{platform.PressureWarning, 70, "70%"},
+			{platform.PressureCritical, 95, "95%"},
 		} {
 			m.snapshot.Memory.Pressure = platform.MemoryPressure{
 				Known: true, Kind: platform.MemoryPressureVM, Level: tc.level, Percent: tc.pct,
@@ -253,33 +253,70 @@ func TestMemoryPressureDisplayAndColoring(t *testing.T) {
 				t.Fatalf("%s memoryView missing %q in:\n%s", language, wantMem, ansi.Strip(memOut))
 			}
 			overOut := ansi.Strip(m.overview(150, 36))
-			wantOver := m.tr("Pressure %s", tc.label)
+			wantOver := "10.0 GiB · " + m.tr("Pressure") + " " + tc.label
 			if !strings.Contains(overOut, wantOver) {
-				t.Fatalf("%s overview missing %q in:\n%s", language, wantOver, overOut)
+				t.Fatalf("%s overview missing compact %q in:\n%s", language, wantOver, overOut)
+			}
+			for _, unwanted := range []string{"Normal", "Warning", "Critical", "正常", "警告", "严重"} {
+				if strings.Contains(overOut, unwanted) || strings.Contains(ansi.Strip(memOut), unwanted) {
+					t.Fatalf("%s unexpected level word %q rendered", language, unwanted)
+				}
 			}
 		}
 		if len(seenColors) != 3 {
 			t.Fatalf("%s expected 3 distinct colors for normal/warning/critical, got %d", language, len(seenColors))
 		}
 
-		// Linux PSI renders stall percentage + 60s/300s + full detail in memoryView.
+		// Linux PSI renders stall percentage + 60s/300s + full detail in memoryView, colored smoothly by percentage.
 		m.snapshot.Memory.Pressure = platform.MemoryPressure{
 			Known: true, Kind: platform.MemoryPressurePSI, Level: platform.PressureNormal,
-			Percent: 0.08, SomeAvg10: 0.08, SomeAvg60: 0.02, SomeAvg300: 0.00, FullAvg10: 0.08,
+			Percent: 8.37, SomeAvg10: 8.37, SomeAvg60: 0.02, SomeAvg300: 0.00, FullAvg10: 8.37,
 		}
 		psiOut := ansi.Strip(m.memoryView(118, 31))
 		for _, want := range []string{
-			m.tr("Memory pressure %s", m.tr("Normal")+" 0.08%"),
-			"PSI 60s 0.02% · 300s 0.00%",
-			"PSI full 0.08%",
+			m.tr("Memory pressure %s", "8.37%") + " · PSI 60s 0.02% · 300s 0.00% · PSI full 8.37%",
 		} {
 			if !strings.Contains(psiOut, want) {
-				t.Fatalf("%s PSI memoryView missing %q in:\n%s", language, want, psiOut)
+				t.Fatalf("%s PSI memoryView missing compact %q in:\n%s", language, want, psiOut)
 			}
 		}
 		overPSI := ansi.Strip(m.overview(150, 36))
-		if !strings.Contains(overPSI, m.tr("Pressure %s", m.tr("Normal")+" 0.08%")) {
-			t.Fatalf("%s PSI overview missing pressure: %s", language, overPSI)
+		if !strings.Contains(overPSI, "10.0 GiB · "+m.tr("Pressure")+" 8.37%") {
+			t.Fatalf("%s PSI overview missing compact pressure: %s", language, overPSI)
+		}
+	}
+}
+
+func TestDiskTypeLabelsInTabsOverviewAndDetail(t *testing.T) {
+	for _, language := range []string{"en", "zh-CN"} {
+		m, _ := model(t)
+		m.settings.Language = language
+		s := m.snapshot
+		s.Disks = []collector.Disk{
+			{ID: "nvme0n1", Name: "nvme0n1", Type: "NVMe", ReadRate: 1 << 20, WriteRate: 2 << 20},
+			{ID: "disk0", Name: "disk0", Type: "SSD", ReadRate: 1 << 20, WriteRate: 2 << 20},
+			{ID: "disk1", Name: "disk1", Type: "HDD", ReadRate: 1 << 20, WriteRate: 2 << 20},
+			{ID: "mmcblk0", Name: "mmcblk0", Type: "eMMC", ReadRate: 1 << 20, WriteRate: 2 << 20},
+			{ID: "mmcblk1", Name: "mmcblk1", Type: "SD", ReadRate: 1 << 20, WriteRate: 2 << 20},
+			{ID: "vda", Name: "vda", Type: "", ReadRate: 1 << 20, WriteRate: 2 << 20},
+		}
+		m.Update(sampleMsg{snapshot: s})
+
+		tabs := ansi.Strip(m.tabBar(200))
+		for _, want := range []string{"NVMe0", "SSD0", "HDD0", "eMMC0", "SD0", m.tr("Disk%d", 0)} {
+			if !strings.Contains(tabs, want) {
+				t.Fatalf("%s tabBar missing %q in %q", language, want, tabs)
+			}
+		}
+		over := ansi.Strip(m.overview(180, 48))
+		for _, want := range []string{"NVMe0 · nvme0n1", "SSD0 · disk0", "HDD0 · disk1", "eMMC0 · mmcblk0", "SD0 · mmcblk1", m.tr("Disk%d", 0) + " · vda"} {
+			if !strings.Contains(over, want) {
+				t.Fatalf("%s overview missing %q in:\n%s", language, want, over)
+			}
+		}
+		detail := ansi.Strip(m.diskView(4, 100, 24))
+		if !strings.Contains(detail, "SD0  mmcblk1") {
+			t.Fatalf("%s diskView missing SD0 title: %s", language, detail)
 		}
 	}
 }

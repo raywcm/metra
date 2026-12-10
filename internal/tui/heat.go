@@ -69,15 +69,16 @@ func (m *Model) usageTextStyle(value float64) lipgloss.Style {
 }
 
 func (m *Model) pressureTextStyle(pressure platform.MemoryPressure) lipgloss.Style {
-	p := m.palette()
-	switch pressure.Level {
-	case platform.PressureNormal:
-		return p.network
-	case platform.PressureWarning:
-		return p.disk
-	case platform.PressureCritical:
-		return p.danger
-	default:
-		return m.usageTextStyle(pressure.Percent)
+	if pressure.Kind == platform.MemoryPressureVM {
+		p := m.palette()
+		switch pressure.Level {
+		case platform.PressureNormal:
+			return p.network
+		case platform.PressureWarning:
+			return p.disk
+		case platform.PressureCritical:
+			return p.danger
+		}
 	}
+	return m.usageTextStyle(pressure.Percent)
 }

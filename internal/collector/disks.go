@@ -28,7 +28,7 @@ func (c *Collector) sampleDisks(now time.Time, inventory platform.DiskInventory)
 			before = diskBaseline{sequence: reading.Sequence}
 		}
 		d := Disk{
-			ID: name, Name: name,
+			ID: name, Name: name, Type: reading.Type,
 			ServiceTimeOnly: runtime.GOOS == "darwin", CountersUnavailable: reading.Counters == nil,
 			ReadRate: missing(), WriteRate: missing(),
 			Busy: missing(), CombinedBusy: missing(), ReadBusy: missing(), WriteBusy: missing(),

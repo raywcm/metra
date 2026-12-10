@@ -128,7 +128,7 @@ try:
     assert label('Memory composition','内存组成') in memory, 'memory composition bar missing'
     if args.capture: (args.capture/'memory.ansi').write_bytes(all_output)
     disk=send(b'\x1b[C')
-    if label('Disk0', '磁盘0') in all_output:
+    if any(token in all_output for token in (label('Disk0', '磁盘0'), b'NVMe0', b'SSD0', b'HDD0', b'eMMC0', b'SD0', b'UFS0', b'USB0')):
         assert label('Combined read/write','总读写') in disk, 'combined disk utilization missing'
         assert label('Read ','读取 ') in disk and label('Write ','写入 ') in disk, 'disk throughput missing'
     else:

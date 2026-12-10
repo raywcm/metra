@@ -160,7 +160,7 @@ func writeSnapshot(w io.Writer, s collector.Snapshot, language, version string) 
 		usage += " · " + tr("available %s", memory(float64(s.Memory.Available)))
 	}
 	if s.Memory.Pressure.Known {
-		if value := snapshotPressure(tr, s.Memory.Pressure); value != "" {
+		if value := snapshotPressure(s.Memory.Pressure); value != "" {
 			usage += " · " + tr("pressure %s", value)
 		}
 	}
@@ -170,7 +170,11 @@ func writeSnapshot(w io.Writer, s collector.Snapshot, language, version string) 
 	processes := i18n.Count(s.ProcessCount, !s.ProcessCountUnavailable)
 	line("Disks: %s  Interfaces: %s  GPUs: %d  NPUs: %d  Processes: %s", disks, interfaces, len(s.GPUs), len(s.NPUs), processes)
 	for _, d := range s.Disks {
-		fmt.Fprint(w, tr("Disk %s: read %s (%s) · write %s (%s)\n", d.Name, percent(d.ReadBusy), rate(d.ReadRate), percent(d.WriteBusy), rate(d.WriteRate)))
+		label := d.Type
+		if label == "" {
+			label = tr("Disk")
+		}
+		fmt.Fprint(w, tr("%s %s: read %s (%s) · write %s (%s)\n", label, d.Name, percent(d.ReadBusy), rate(d.ReadRate), percent(d.WriteBusy), rate(d.WriteRate)))
 	}
 	for _, g := range s.GPUs {
 		line("GPU %s: %s · memory %s · %s", g.Name, percent(g.Utilization), memory(g.MemoryUsed), g.Backend)
@@ -223,30 +227,12 @@ func memory(v float64) string {
 	return fmt.Sprintf("%.1f MiB", v/(1024*1024))
 }
 
-func snapshotPressure(tr func(string, ...any) string, p platform.MemoryPressure) string {
-	level := ""
-	switch p.Level {
-	case platform.PressureNormal:
-		level = tr("Normal")
-	case platform.PressureWarning:
-		level = tr("Warning")
-	case platform.PressureCritical:
-		level = tr("Critical")
+func snapshotPressure(p platform.MemoryPressure) string {
+	if math.IsNaN(p.Percent) || math.IsInf(p.Percent, 0) {
+		return ""
 	}
-	pct := ""
-	if !math.IsNaN(p.Percent) && !math.IsInf(p.Percent, 0) {
-		if p.Kind == platform.MemoryPressurePSI {
-			pct = fmt.Sprintf("%.2f%%", p.Percent)
-		} else {
-			pct = fmt.Sprintf("%.0f%%", p.Percent)
-		}
+	if p.Kind == platform.MemoryPressurePSI {
+		return fmt.Sprintf("%.2f%%", p.Percent)
 	}
-	switch {
-	case level != "" && pct != "":
-		return level + " " + pct
-	case level != "":
-		return level
-	default:
-		return pct
-	}
+	return fmt.Sprintf("%.0f%%", p.Percent)
 }

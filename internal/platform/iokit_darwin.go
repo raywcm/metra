@@ -19,15 +19,18 @@ type ioKit struct {
 	releaseObject  func(uint32) int32
 	entryID        func(uint32, *uint64) int32
 	property       func(uint32, uintptr, uintptr, uint32) uintptr
+	searchProperty func(uint32, string, uintptr, uintptr, uint32) uintptr
 	makeString     func(uintptr, string, uint32) uintptr
 	release        func(uintptr)
 	typeID         func(uintptr) uintptr
 	dictionaryType func() uintptr
 	numberType     func() uintptr
 	stringType     func() uintptr
+	booleanType    func() uintptr
 	dictValue      func(uintptr, uintptr) uintptr
 	numberValue    func(uintptr, int32, *float64) bool
 	stringValue    func(uintptr, *byte, int64, uint32) bool
+	booleanValue   func(uintptr) bool
 }
 
 var ioOnce sync.Once
@@ -52,10 +55,10 @@ func nativeIOKit() (*ioKit, error) {
 			return
 		}
 		a := &ioKit{}
-		for name, target := range map[string]any{"IOServiceMatching": &a.matching, "IOServiceGetMatchingServices": &a.services, "IOIteratorNext": &a.next, "IOObjectRelease": &a.releaseObject, "IORegistryEntryGetRegistryEntryID": &a.entryID, "IORegistryEntryCreateCFProperty": &a.property} {
+		for name, target := range map[string]any{"IOServiceMatching": &a.matching, "IOServiceGetMatchingServices": &a.services, "IOIteratorNext": &a.next, "IOObjectRelease": &a.releaseObject, "IORegistryEntryGetRegistryEntryID": &a.entryID, "IORegistryEntryCreateCFProperty": &a.property, "IORegistryEntrySearchCFProperty": &a.searchProperty} {
 			purego.RegisterLibFunc(target, lib, name)
 		}
-		for name, target := range map[string]any{"CFStringCreateWithCString": &a.makeString, "CFRelease": &a.release, "CFGetTypeID": &a.typeID, "CFDictionaryGetTypeID": &a.dictionaryType, "CFNumberGetTypeID": &a.numberType, "CFStringGetTypeID": &a.stringType, "CFDictionaryGetValue": &a.dictValue, "CFNumberGetValue": &a.numberValue, "CFStringGetCString": &a.stringValue} {
+		for name, target := range map[string]any{"CFStringCreateWithCString": &a.makeString, "CFRelease": &a.release, "CFGetTypeID": &a.typeID, "CFDictionaryGetTypeID": &a.dictionaryType, "CFNumberGetTypeID": &a.numberType, "CFStringGetTypeID": &a.stringType, "CFBooleanGetTypeID": &a.booleanType, "CFDictionaryGetValue": &a.dictValue, "CFNumberGetValue": &a.numberValue, "CFStringGetCString": &a.stringValue, "CFBooleanGetValue": &a.booleanValue} {
 			purego.RegisterLibFunc(target, cf, name)
 		}
 		ioAPI = a
@@ -91,6 +94,21 @@ func (a *ioKit) prop(entry uint32, key string) uintptr {
 	}
 	defer a.release(k)
 	return a.property(entry, k, 0, 0)
+}
+func (a *ioKit) searchParentProp(entry uint32, key string) uintptr {
+	k := a.makeString(0, key, utf8Encoding)
+	if k == 0 {
+		return 0
+	}
+	defer a.release(k)
+	// kIORegistryIterateRecursively (1) | kIORegistryIterateParents (2)
+	return a.searchProperty(entry, "IOService", k, 0, 3)
+}
+func (a *ioKit) flag(value uintptr) bool {
+	if value == 0 || a.typeID(value) != a.booleanType() {
+		return false
+	}
+	return a.booleanValue(value)
 }
 func (a *ioKit) value(dict uintptr, key string) uintptr {
 	if dict == 0 || a.typeID(dict) != a.dictionaryType() {

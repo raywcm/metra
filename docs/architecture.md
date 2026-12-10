@@ -50,7 +50,7 @@ SIGINT / SIGTERM 取消程序 context，Bubble Tea 退出时恢复光标和备�
 
 默认主题 auto 通过 Bubble Tea 的 `RequestBackgroundColor` / `BackgroundColorMsg` 读取终端实际背景，使用对应的文字、网格、填充与输入框配色。启动、聚焦和每 15 秒查询一次，不因暂停采样而停止主题检测。没有报告时使用 `COLORFGBG` 或深色回退。手动主题优先于检测值；强制主题会设置并在退出时恢复终端背景/前景。
 
-Linux 以 sysfs 的整盘设备目录确定磁盘列表，批量读取计数，缺失的行单独从该盘的 stat 文件补读。每块盘按自身最近两次有效读数计算速率，内核提供的 diskseq 改变后重新建立基准和历史。两种计数来源均不可读时，设备仍在列表中，读数显示为横线。[Linux 磁盘统计字段](https://docs.kernel.org/admin-guide/iostats.html) · [磁盘挂接序号](https://www.kernel.org/doc/Documentation/ABI/stable/sysfs-block)
+Linux 以 sysfs 的整盘设备目录确定磁盘列表，按 `nvme` / `mmcblk`（`device/type` 区分 `eMMC` 与 `SD`）/ `ufshcd` / `usb` / `queue/rotational` 识别介质类型（macOS 通过 IOKit `IOMedia` 及父级 `Protocol/Device Characteristics` 识别 `NVMe`、`SSD`、`HDD`、`SD`、`USB`，未知介质保留“磁盘”标签），批量读取计数，缺失的行单独从该盘的 stat 文件补读。每块盘按自身最近两次有效读数计算速率，内核提供的 diskseq 改变后重新建立基准和历史。两种计数来源均不可读时，设备仍在列表中，读数显示为横线。[Linux 磁盘统计字段](https://docs.kernel.org/admin-guide/iostats.html) · [磁盘挂接序号](https://www.kernel.org/doc/Documentation/ABI/stable/sysfs-block)
 
 磁盘单独记录 ReadTime / WriteTime 的服务时间差值；页面上图为整体占用率，下图为同一量程下的读、写速度双曲线。上图优先使用 Linux IoTime；macOS 则把读写服务时间加总并明确标注，显示上限 100%。并行或排队 I/O 的服务时间可能累加；该值不是磁盘物理带宽的百分比。macOS 的 gopsutil IoTime 是读写时间相加，不作为 Linux 同语义的总活跃时间。驱动不提供时间计数器时显示 N/A。
 
@@ -58,7 +58,7 @@ Linux 以 sysfs 的整盘设备目录确定磁盘列表，批量读取计数，�
 
 设置使用草稿编辑：普通态左右切页、Enter / 上下键进入编辑；编辑态上下选项、左右 / 空格修改草稿、Enter 原子保存、Esc / q 取消，Tab 切页丢弃草稿。草稿可预览语言、主题和采样参数。预览或撤销采样间隔会重新安排下一次刷新，保存失败时保持草稿。顶部一行显示对应操作提示，字段逐行紧凑排列，构建版本号作为只读项，不写入用户配置以免升级后过期。
 
-内存已用定义为 Total - Available，组成横条展示使用中、已修改、可回收和空闲，总宽度代表当前可见的内存总量。可回收为 Available - min(Free, Available)，已修改取 Linux Dirty 并从使用中分出；macOS 未提供的已修改指标省略。横条统一使用强调色占用块与浅色空余块。内存压力以文字形式展示，统一换算为 0–100%（100% 表示最大压力）：macOS 读取 `kern.memorystatus_vm_pressure_level`（正常 / 警告 / 严重）与 `100 - kern.memorystatus_level`；Linux 读取 `/proc/pressure/memory`（受限 cgroup v2 下读取对应组的 `memory.pressure`）的 PSI `some avg10` 及 `60s / 300s / full` 停滞占比，未开启 PSI 时省略，不用内存占用率冒充压力。
+内存已用定义为 Total - Available，组成横条展示使用中、已修改、可回收和空闲，总宽度代表当前可见的内存总量。可回收为 Available - min(Free, Available)，已修改取 Linux Dirty 并从使用中分出；macOS 未提供的已修改指标省略。横条统一使用强调色占用块与浅色空余块。内存压力以带分级文字配色的百分比展示，统一换算为 0–100%（100% 表示最大压力）：macOS 读取 `100 - kern.memorystatus_level` 并按 `kern.memorystatus_vm_pressure_level` 着色；Linux 读取 `/proc/pressure/memory`（受限 cgroup v2 下读取对应组的 `memory.pressure`）的 PSI `some avg10` 及 `60s / 300s / full` 停滞占比并按百分比连续着色，未开启 PSI 时省略，不用内存占用率冒充压力。
 
 ## 有效资源与服务器界面
 

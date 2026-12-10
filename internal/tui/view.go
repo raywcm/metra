@@ -120,7 +120,7 @@ func viewport(body string, offset, width, height, padding int) string {
 func (m *Model) tabLabel(t Tab) string {
 	switch t.Kind {
 	case "disk":
-		return m.tr("Disk%d", t.Index)
+		return m.diskLabel(t.Index)
 	case "gpu":
 		return fmt.Sprintf("GPU%d", t.Index)
 	case "npu":
@@ -128,6 +128,23 @@ func (m *Model) tabLabel(t Tab) string {
 	default:
 		return m.tr(t.Label)
 	}
+}
+
+func (m *Model) diskLabel(index int) string {
+	if index < 0 || index >= len(m.snapshot.Disks) {
+		return m.tr("Disk%d", index)
+	}
+	kind := m.snapshot.Disks[index].Type
+	ordinal := 0
+	for j := 0; j < index; j++ {
+		if m.snapshot.Disks[j].Type == kind {
+			ordinal++
+		}
+	}
+	if kind == "" {
+		return m.tr("Disk%d", ordinal)
+	}
+	return fmt.Sprintf("%s%d", kind, ordinal)
 }
 func (m *Model) tabBar(w int) string {
 	p := m.palette()
@@ -281,7 +298,7 @@ func (m *Model) overview(w, h int) string {
 	s := &m.snapshot
 	type card struct {
 		label, value string
-		extra        []string
+		suffix       string
 		keys         []string
 		color        lipgloss.Style
 		limit        float64
@@ -311,13 +328,13 @@ func (m *Model) overview(w, h int) string {
 		}
 		return value
 	}
-	var memoryExtra []string
+	memorySuffix := ""
 	if value := m.memoryPressureValue(); value != "" {
-		memoryExtra = []string{m.tr("Pressure %s", value)}
+		memorySuffix = p.text.Render(" · "+m.tr("Pressure")+" ") + value
 	}
-	cards := []card{{label: cpuHeading, value: cpuValue, keys: []string{"cpu"}, color: p.cpu, limit: 100, usage: s.CPU.Percent}, {label: m.tr("Memory"), value: percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), extra: memoryExtra, keys: []string{"memory"}, color: p.memory, limit: 100, usage: s.Memory.Percent}}
+	cards := []card{{label: cpuHeading, value: cpuValue, keys: []string{"cpu"}, color: p.cpu, limit: 100, usage: s.CPU.Percent}, {label: m.tr("Memory"), value: percent(s.Memory.Percent) + " · " + knownBytes(s.Memory.Used, s.Memory.UsageKnown), suffix: memorySuffix, keys: []string{"memory"}, color: p.memory, limit: 100, usage: s.Memory.Percent}}
 	for i, d := range s.Disks {
-		cards = append(cards, card{label: m.tr("Disk%d", i) + " · " + d.Name, value: percent(d.CombinedBusy) + " · R " + speed(d.ReadRate) + " W " + speed(d.WriteRate), keys: []string{"disk:" + d.ID + ":combined"}, color: p.disk, limit: 100, usage: d.CombinedBusy})
+		cards = append(cards, card{label: m.diskLabel(i) + " · " + d.Name, value: percent(d.CombinedBusy) + " · R " + speed(d.ReadRate) + " W " + speed(d.WriteRate), keys: []string{"disk:" + d.ID + ":combined"}, color: p.disk, limit: 100, usage: d.CombinedBusy})
 	}
 	networkKeys := []string{"net:rx", "net:tx"}
 	networkLabel := m.tr("Network · %d interfaces", len(s.Networks))
@@ -363,8 +380,8 @@ func (m *Model) overview(w, h int) string {
 		if finite(c.usage) && strings.HasPrefix(c.value, percent(c.usage)) {
 			numericValue = m.heatPercent(c.usage, c.color) + p.text.Render(strings.TrimPrefix(c.value, percent(c.usage)))
 		}
-		labels := append([]string{p.text.Render(c.value)}, c.extra...)
-		numericLabels := append([]string{numericValue}, c.extra...)
+		labels := []string{p.text.Render(c.value) + c.suffix}
+		numericLabels := []string{numericValue + c.suffix}
 		panels = append(panels, metricPanel{heading: c.color.Bold(true).Render(clean(c.label)), labels: labels, numericLabels: numericLabels, keys: c.keys, style: c.color, limit: c.limit, priority: priority})
 	}
 	return m.title(m.tr("Performance"), "") + "\n" + m.panelLayout(panels, w, h-1, 3)
@@ -536,19 +553,6 @@ func (m *Model) memoryLegend() []string {
 	return legend
 }
 
-func (m *Model) pressureLevelLabel(level platform.MemoryPressureLevel) string {
-	switch level {
-	case platform.PressureNormal:
-		return m.tr("Normal")
-	case platform.PressureWarning:
-		return m.tr("Warning")
-	case platform.PressureCritical:
-		return m.tr("Critical")
-	default:
-		return ""
-	}
-}
-
 func pressurePercentText(p platform.MemoryPressure) string {
 	if !finite(p.Percent) {
 		return ""
@@ -564,21 +568,11 @@ func (m *Model) memoryPressureValue() string {
 	if !pressure.Known {
 		return ""
 	}
-	level := m.pressureLevelLabel(pressure.Level)
 	pct := pressurePercentText(pressure)
-	var text string
-	switch {
-	case level != "" && pct != "":
-		text = level + " " + pct
-	case level != "":
-		text = level
-	default:
-		text = pct
-	}
-	if text == "" {
+	if pct == "" {
 		return ""
 	}
-	return m.pressureTextStyle(pressure).Render(text)
+	return m.pressureTextStyle(pressure).Render(pct)
 }
 
 func (m *Model) memoryPressureDetails() []string {
@@ -615,7 +609,7 @@ func (m *Model) diskView(i, w, h int) string {
 		values = append(values, m.tr("%s (%s) · %s / %s used", clean(v.Path), clean(v.FSType), knownBytes(v.Used, !v.CapacityUnavailable), knownBytes(v.Total, !v.CapacityUnavailable)))
 	}
 	details := metricLines(values, w)
-	lines := []string{m.title(m.tr("Disk%d", i), d.Name), m.panelLayout(panels, w, h-1-len(details), 1)}
+	lines := []string{m.title(m.diskLabel(i), d.Name), m.panelLayout(panels, w, h-1-len(details), 1)}
 	lines = append(lines, details...)
 	return strings.Join(lines, "\n")
 }
@@ -762,7 +756,7 @@ func (m *Model) engineGraphs(kind, id, overallName string, overall float64, engi
 func metricLines(items []string, w int) []string {
 	w = max(1, w)
 	var lines []string
-	current := ""
+	current, usedBudget := "", 0
 	for _, item := range items {
 		if item == "" {
 			continue
@@ -771,7 +765,7 @@ func metricLines(items []string, w int) []string {
 		if budget > w || strings.Contains(item, "\n") {
 			if current != "" {
 				lines = append(lines, strings.TrimRight(current, " "))
-				current = ""
+				current, usedBudget = "", 0
 			}
 			for _, part := range strings.Split(item, "\n") {
 				wrapped := wrapItem(part, w)
@@ -783,14 +777,16 @@ func metricLines(items []string, w int) []string {
 			}
 			continue
 		}
-		if current != "" && ansi.StringWidth(current)+3+budget > w {
+		if current != "" && usedBudget+3+budget > w {
 			lines = append(lines, strings.TrimRight(current, " "))
-			current = ""
+			current, usedBudget = "", 0
 		}
 		if current != "" {
 			current += " · "
+			usedBudget += 3
 		}
-		current += fit(item, budget)
+		current += item
+		usedBudget += budget
 	}
 	if current != "" {
 		lines = append(lines, strings.TrimRight(current, " "))
